@@ -1,8 +1,26 @@
 # Usage Examples for Your B&G Zeus 3S Logs
 
-## Quick Start
+## Quick Start (Recommended)
 
-Your logs were taken in PST and the log file is in UTC. Here's how to use the trimmer:
+Just run the script — it will walk you through everything:
+
+```bash
+python3 nmea_trimmer.py
+```
+
+1. Pick your log file from the auto-discovered list
+2. Accept or change the default output filename
+3. Enter your date/time range (invalid input is caught and re-prompted)
+4. Set timezones (defaults to UTC)
+5. Confirm and run
+
+Your logs were taken in PST and the log file is in UTC, so when prompted:
+- **Your times are in**: `PST`
+- **Log file is in**: `UTC`
+
+## Command-Line Examples
+
+For scripting or if you prefer one-liners:
 
 ### Using 12-hour format (easier to read):
 
@@ -45,6 +63,8 @@ This shows `14:40:07` on `01/02/2026`.
 The `08,00` in the GPZDA sentence is supposed to indicate timezone offset, but this field is often unreliable.
 
 ## Common Scenarios
+
+These work in both interactive mode (just enter the values when prompted) and command-line mode.
 
 ### Scenario 1: "I want to extract 30 minutes starting at 9:00 AM PST"
 
@@ -92,21 +112,21 @@ python3 nmea_trimmer.py \
 
 ## Tips
 
-1. **Always specify both `--input-tz` and `--log-tz`** to avoid confusion
-2. **Use quotes around 12-hour times**: `"9:00 AM"` not `9:00 AM`
+1. **Interactive mode is easiest** — just run `python3 nmea_trimmer.py` with no arguments
+2. **Input validation** — interactive mode catches bad dates/times immediately and re-prompts
 3. **PST is UTC-8**, so 9:00 AM PST = 5:00 PM UTC (same day)
 4. **Your log file is in UTC** (confirmed by location data)
 5. The tool will show you the UTC times it's using, so you can verify the conversion
 6. Start with a small time range to test before extracting large sections
+7. In command-line mode, **use quotes around 12-hour times**: `"9:00 AM"` not `9:00 AM`
 
 ## Time Format Quick Reference
 
 **12-hour format (recommended for readability):**
-- Morning: `"6:40 AM"`, `"9:15 AM"`, `"11:59 AM"`
-- Afternoon/Evening: `"12:00 PM"`, `"2:30 PM"`, `"11:45 PM"`
-- Note: Use quotes because of the space!
+- Morning: `6:40 AM`, `9:15 AM`, `11:59 AM`
+- Afternoon/Evening: `12:00 PM`, `2:30 PM`, `11:45 PM`
+- In command-line mode, use quotes: `"6:40 AM"`
 
 **24-hour format:**
 - Morning: `06:40`, `09:15`, `11:59`
 - Afternoon/Evening: `12:00`, `14:30`, `23:45`
-- No quotes needed (unless there are spaces)

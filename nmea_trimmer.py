@@ -6,9 +6,19 @@ Handles timezone conversion between log file timezone and user input timezone.
 """
 
 import re
+import os
+import glob
 from datetime import datetime, time, timezone, timedelta
 import argparse
 import sys
+
+TZ_MAP = {
+    'UTC': 0, 'GMT': 0,
+    'PST': -8, 'PDT': -7,
+    'MST': -7, 'MDT': -6,
+    'CST': -6, 'CDT': -5,
+    'EST': -5, 'EDT': -4,
+}
 
 
 def parse_nmea_time(sentence, log_tz_offset=None):
@@ -95,10 +105,10 @@ def trim_log(input_file, output_file, start_time, end_time, log_tz_offset=None):
     current_time = None
     in_range = False
     
-    with open(input_file, 'r') as infile, open(output_file, 'w') as outfile:
-        for line in infile:
+    with open(input_file, 'rb') as infile, open(output_file, 'wb') as outfile:
+        for raw_line in infile:
             lines_read += 1
-            line = line.strip()
+            line = raw_line.decode('ascii', errors='ignore').strip()
             
             if not line:
                 continue
@@ -117,9 +127,9 @@ def trim_log(input_file, output_file, start_time, end_time, log_tz_offset=None):
                 else:
                     in_range = False
             
-            # Write line if we're in range
+            # Write original line exactly as-is
             if in_range and current_time:
-                outfile.write(line + '\n')
+                outfile.write(raw_line)
                 lines_written += 1
     
     return lines_read, lines_written
@@ -175,6 +185,191 @@ def parse_datetime_arg(date_str, time_str, tz_offset=0):
         return dt
     except ValueError as e:
         raise ValueError(f"Invalid date/time format: {e}")
+
+
+def find_log_files():
+    """Find .txt and .log files in common locations."""
+    patterns = ['Logs/*.txt', 'Logs/*.log', '*.txt', '*.log']
+    files = []
+    for p in patterns:
+        files.extend(glob.glob(p))
+    # Deduplicate and exclude obvious output files
+    seen = set()
+    result = []
+    for f in files:
+        if f not in seen:
+            seen.add(f)
+            result.append(f)
+    return result
+
+
+def prompt_timezone(label):
+    """Prompt user for a timezone, return offset in hours."""
+    tz_list = ', '.join(TZ_MAP.keys())
+    while True:
+        val = input(f"  {label} [{tz_list}] (default: UTC): ").strip()
+        if not val:
+            return 0
+        upper = val.upper()
+        if upper in TZ_MAP:
+            return TZ_MAP[upper]
+        try:
+            return float(val)
+        except ValueError:
+            print(f"  Unknown timezone '{val}'. Enter an abbreviation or numeric offset (e.g. -8).")
+
+
+def validate_date(s):
+    """Validate a date string. Returns the parsed date or None."""
+    try:
+        if '-' in s:
+            return datetime.strptime(s, '%Y-%m-%d').date()
+        elif '/' in s:
+            return datetime.strptime(s, '%d/%m/%Y').date()
+    except ValueError:
+        pass
+    return None
+
+
+def validate_time(s):
+    """Validate a time string. Returns the parsed time or None."""
+    upper = s.upper().strip()
+    try:
+        if 'AM' in upper or 'PM' in upper:
+            if upper.count(':') == 2:
+                return datetime.strptime(upper, '%I:%M:%S %p').time()
+            else:
+                return datetime.strptime(upper, '%I:%M %p').time()
+        else:
+            if s.count(':') == 2:
+                return datetime.strptime(s, '%H:%M:%S').time()
+            else:
+                return datetime.strptime(s, '%H:%M').time()
+    except ValueError:
+        pass
+    return None
+
+
+def prompt_date(label):
+    """Prompt for a valid date, retrying on bad input. Returns the raw string."""
+    while True:
+        val = input(f"  {label}: ").strip()
+        if not val:
+            return None
+        if validate_date(val):
+            return val
+        print("  Invalid date. Use YYYY-MM-DD or DD/MM/YYYY.")
+
+
+def prompt_time(label):
+    """Prompt for a valid time, retrying on bad input. Returns the raw string."""
+    while True:
+        val = input(f"  {label}: ").strip()
+        if not val:
+            return None
+        if validate_time(val):
+            return val
+        print("  Invalid time. Use HH:MM, HH:MM:SS, or \"H:MM AM/PM\".")
+
+
+def interactive_mode():
+    """Walk the user through all inputs interactively."""
+    print("=" * 50)
+    print("  NMEA 0183 Log Trimmer — Interactive Mode")
+    print("=" * 50)
+    print()
+
+    # --- Input file ---
+    log_files = find_log_files()
+    if log_files:
+        print("Found log files:")
+        for i, f in enumerate(log_files, 1):
+            size_mb = os.path.getsize(f) / (1024 * 1024)
+            print(f"  {i}. {f}  ({size_mb:.1f} MB)")
+        while True:
+            choice = input(f"Select a file [1-{len(log_files)}] or type a path: ").strip()
+            if choice.isdigit() and 1 <= int(choice) <= len(log_files):
+                input_file = log_files[int(choice) - 1]
+                break
+            elif os.path.isfile(choice):
+                input_file = choice
+                break
+            else:
+                print("  File not found. Try again.")
+    else:
+        while True:
+            input_file = input("Input log file path: ").strip()
+            if os.path.isfile(input_file):
+                break
+            print("  File not found. Try again.")
+
+    print(f"  → {input_file}")
+    print()
+
+    # --- Output file ---
+    base, ext = os.path.splitext(input_file)
+    default_output = f"{base}_trimmed{ext}"
+    while True:
+        output_file = input(f"Output file (default: {default_output}): ").strip() or default_output
+        output_dir = os.path.dirname(output_file)
+        if output_dir and not os.path.isdir(output_dir):
+            print(f"  Directory '{output_dir}' does not exist. Try again.")
+            continue
+        if os.path.abspath(output_file) == os.path.abspath(input_file):
+            print("  Output file cannot be the same as input file. Try again.")
+            continue
+        break
+    print(f"  → {output_file}")
+    print()
+
+    # --- Date/time range ---
+    print("Enter the time range to extract.")
+    print("  Date formats: YYYY-MM-DD or DD/MM/YYYY")
+    print("  Time formats: 14:40, 14:40:00, \"2:40 PM\"")
+    print()
+
+    start_date = prompt_date("Start date")
+    start_time = prompt_time("Start time")
+    end_date = prompt_date("End date (Enter = same as start)") or start_date
+    end_time = prompt_time("End time")
+    print()
+
+    # --- Timezones ---
+    print("Timezone settings:")
+    input_tz_offset = prompt_timezone("Your times are in")
+    log_tz_offset = prompt_timezone("Log file is in")
+    print()
+
+    # --- Confirm ---
+    print("-" * 50)
+    print(f"  Input:      {input_file}")
+    print(f"  Output:     {output_file}")
+    print(f"  Start:      {start_date} {start_time}")
+    print(f"  End:        {end_date} {end_time}")
+    print(f"  Input TZ:   UTC{input_tz_offset:+.1f}")
+    print(f"  Log TZ:     UTC{log_tz_offset:+.1f}")
+    print("-" * 50)
+
+    confirm = input("Proceed? [Y/n]: ").strip().lower()
+    if confirm and confirm != 'y':
+        print("Cancelled.")
+        return 0
+
+    # --- Run ---
+    start_dt = parse_datetime_arg(start_date, start_time, input_tz_offset)
+    end_dt = parse_datetime_arg(end_date, end_time, input_tz_offset)
+
+    if start_dt > end_dt:
+        print("Error: Start time must be before end time", file=sys.stderr)
+        return 1
+
+    print(f"\nTrimming from {start_dt} to {end_dt} (UTC)...")
+    lines_read, lines_written = trim_log(input_file, output_file, start_dt, end_dt, log_tz_offset)
+
+    print(f"\nComplete!")
+    print(f"  Lines read:    {lines_read:,}")
+    print(f"  Lines written: {lines_written:,}")
+    return 0
 
 
 def main():
@@ -246,23 +441,14 @@ Time Format Notes:
     
     args = parser.parse_args()
     
-    # Parse timezone offsets
-    tz_map = {
-        'UTC': 0, 'GMT': 0,
-        'PST': -8, 'PDT': -7,
-        'MST': -7, 'MDT': -6,
-        'CST': -6, 'CDT': -5,
-        'EST': -5, 'EDT': -4,
-    }
-    
     # Determine input timezone offset
     input_tz_offset = 0
     if args.input_tz_offset is not None:
         input_tz_offset = args.input_tz_offset
     elif args.input_tz:
         tz_upper = args.input_tz.upper()
-        if tz_upper in tz_map:
-            input_tz_offset = tz_map[tz_upper]
+        if tz_upper in TZ_MAP:
+            input_tz_offset = TZ_MAP[tz_upper]
         else:
             print(f"Error: Unknown timezone '{args.input_tz}'. Use --input-tz-offset instead.", 
                   file=sys.stderr)
@@ -274,8 +460,8 @@ Time Format Notes:
         log_tz_offset = args.log_tz_offset
     elif args.log_tz:
         tz_upper = args.log_tz.upper()
-        if tz_upper in tz_map:
-            log_tz_offset = tz_map[tz_upper]
+        if tz_upper in TZ_MAP:
+            log_tz_offset = TZ_MAP[tz_upper]
         else:
             print(f"Error: Unknown timezone '{args.log_tz}'. Use --log-tz-offset instead.", 
                   file=sys.stderr)
@@ -315,4 +501,7 @@ Time Format Notes:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if len(sys.argv) == 1:
+        sys.exit(interactive_mode())
+    else:
+        sys.exit(main())
